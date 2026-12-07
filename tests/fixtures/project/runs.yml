@@ -1,0 +1,17 @@
+convert_ds1:
+  pipeline: example-org/widgetseq@0123456789abcdef0123456789abcdef01234567
+  dataset: DS1
+  outdir: convert_ds1
+
+align:
+  pipeline: example-org/widgetseq@1.0.0
+  presets: [ref-a]
+  dataset: DS1
+  outdir: align_v1
+  config: [conf/extra.config]
+  after: [convert_ds1]
+
+count:
+  pipeline: example-org/widgetseq@1.0.0
+  dataset: DS2
+  outdir: count

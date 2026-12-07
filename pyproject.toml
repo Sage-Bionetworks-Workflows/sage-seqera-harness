@@ -1,0 +1,36 @@
+[project]
+name = "sage-seqera-harness"
+version = "0.1.0"
+description = "Launches pipelines on Sage's Seqera Platform and records the runs and their metrics in Synapse."
+readme = "README.md"
+authors = [
+    { name = "Richard Abdill", email = "rabdill@users.noreply.github.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "packaging>=26.4",
+    "pydantic>=2.14.4",
+    "pyyaml>=6.0.4",
+    "seqerakit>=0.5.7",
+    "synapseclient[pandas]>=4.15.0,<5",
+]
+
+[project.scripts]
+harness = "harness.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.11.29,<0.12.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "harness"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# The harness uses synapseclient's table API, which 4.x marks for removal in 5.0; the pin above holds it.
+filterwarnings = ["ignore::DeprecationWarning:synapseclient.*"]

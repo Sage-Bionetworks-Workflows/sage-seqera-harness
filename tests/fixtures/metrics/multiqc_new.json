@@ -1,0 +1,10 @@
+{
+  "report_general_stats_data": {
+    "fastqc": {"A_1": {"percent_duplicates": 12.5}},
+    "samtools": {"A": {"mapped_reads": 900, "error_rate": null}}
+  },
+  "report_general_stats_headers": {
+    "fastqc": {"percent_duplicates": {"namespace": "FastQC"}},
+    "samtools": {}
+  }
+}

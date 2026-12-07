@@ -1,0 +1,5 @@
+# id: "widget_qc"
+# section_name: "Widget QC"
+sample	reads	flag
+A	100	OK
+B	50	LOW

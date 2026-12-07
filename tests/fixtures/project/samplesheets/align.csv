@@ -1,0 +1,4 @@
+sample,fastq_1,fastq_2,replicate
+A,s3://demo-lab-bucket/results/convert_ds1/fastq/SRR0001_1.fastq.gz,s3://demo-lab-bucket/results/convert_ds1/fastq/SRR0001_2.fastq.gz,1
+A,s3://demo-lab-bucket/results/convert_ds1/fastq/SRR0002_1.fastq.gz,s3://demo-lab-bucket/results/convert_ds1/fastq/SRR0002_2.fastq.gz,2
+B,s3://public-reads/fastq/B_1.fastq.gz,,1

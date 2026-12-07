@@ -1,0 +1,9 @@
+organization: Example-Org
+name: demo-lab
+id: 1234567890
+web_url: https://seqera.example.org
+api_endpoint: https://seqera.example.org/api
+bucket: demo-lab-bucket
+compute_env: demo-ce
+credential: demo-lab
+shared: true

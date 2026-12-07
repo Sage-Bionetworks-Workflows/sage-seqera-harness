@@ -1,0 +1,2 @@
+sample,fastq_1,fastq_2,replicate
+C,s3://demo-lab-bucket/results/convert_ds1/fastq/SRR0003_1.fastq.gz,,1

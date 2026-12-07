@@ -1,0 +1,10 @@
+{
+  "report_general_stats_data": [
+    {"A_1": {"percent_duplicates": 12.5, "total_sequences": 1000.0}},
+    {"A": {"mapped_reads": 900}}
+  ],
+  "report_general_stats_headers": [
+    {"percent_duplicates": {"namespace": "FastQC"}},
+    {"mapped_reads": {"namespace": "SAMtools (filtered)"}}
+  ]
+}

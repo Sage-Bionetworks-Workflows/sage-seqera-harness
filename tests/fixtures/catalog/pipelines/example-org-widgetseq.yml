@@ -1,0 +1,34 @@
+repository: https://github.com/example-org/widgetseq
+sample_name: "{sample}_REP{replicate}"
+revisions:
+  "1.0.0":
+    nxf_ver: 25.10.4
+    samplesheet_schema: assets/schema_input.json
+    config: |
+      process {
+          withName: 'WIDGET' { ext.args = '--fast' }
+      }
+    presets:
+      ref-a:
+        fasta: s3://refs/a/genome.fa
+        # Overridden by the run's own params file.
+        aligner: default
+    metrics:
+      - reader: multiqc
+        path: multiqc/*/multiqc_data/multiqc_data.json
+        fastqc_renamed: true
+      - reader: wide_csv
+        path: counts/*/summary.csv
+        source: Widget summary
+        sample_column: Sample ID
+  "0123456789abcdef0123456789abcdef01234567":
+    nxf_ver: 26.04.9
+    env:
+      NXF_SYNTAX_PARSER: v1
+    test: stub
+    metrics:
+      - reader: sra2fastq_manifest
+        path: manifest/fastq.csv
+        source: conversion manifest
+      - reader: mqc_tsv
+        path: qc/*_mqc.tsv
