@@ -147,7 +147,7 @@ wiki:
       runs: [rnaseq]
 ```
 
-Every page opens with the project's introduction, a paragraph the harness writes linking the `runs` and `metrics` tables, and the Runs table, and ends with each run's metrics across its samples. The sections come between, in order, each a live query of the `metrics` rows of the runs it names; `*` in a run name matches any characters. A section's columns default to `sample, source, metric, value, text_value, run_date`.
+Every page opens with a summary of which runs have worked, as of the day `harness wiki` writes it: a sentence counting the runs in `runs.yml` that have a succeeded launch and naming those that do not, then a row per run with its pipeline, dataset, result, number of launches, a link to its latest launch on Seqera, and how many metrics rows and samples are loaded for it. Then come the project's introduction, a paragraph the harness writes linking the `runs` and `metrics` tables, and the Runs table, and ends with each run's metrics across its samples. The sections come between, in order, each a live query of the `metrics` rows of the runs it names; `*` in a run name matches any characters. A section's columns default to `sample, source, metric, value, text_value, run_date`.
 
 ## Commands
 

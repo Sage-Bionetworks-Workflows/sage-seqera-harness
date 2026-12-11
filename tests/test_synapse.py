@@ -1,3 +1,4 @@
+import datetime as dt
 from types import SimpleNamespace
 
 import pandas as pd
@@ -151,3 +152,49 @@ def test_refresh_dry_run_compares_the_latest_launch_with_its_runs_rows(project, 
     lines = capsys.readouterr().out.splitlines()
     assert [line for line in lines if line.startswith("-")] == ["- run0 | A | FastQC | old_metric: value=1.0"]
     assert {line.split(" | ")[0] for line in lines if line.startswith("+")} == {"+ run1"}
+
+
+def launch_row(run_id, name, status, day):
+    return {"seqera_run": run_id, "run_name": name, "status": status,
+            "launched": pd.Timestamp(day).value // 10**6, "seqera_url": f"https://seqera/{run_id}"}
+
+
+def test_summary_says_which_runs_worked(project):
+    runs = pd.DataFrame([
+        launch_row("c1", "convert_ds1", "SUCCEEDED", "2026-12-01"),
+        launch_row("a1", "align", "SUCCEEDED", "2026-12-02"),
+        launch_row("a2", "align", "FAILED", "2026-12-05"),
+        launch_row("n1", "count", "FAILED", "2026-12-03"),
+        launch_row("n2", "count", "CANCELLED", "2026-12-04"),
+        launch_row("x1", "retired", "SUCCEEDED", "2026-12-04"),
+    ])
+    counts = pd.DataFrame([{"run_name": "convert_ds1", "n_rows": 12, "n_samples": 6},
+                           {"run_name": "align", "n_rows": 4, "n_samples": 1}])
+    md = synapse.summary(project, runs, counts, dt.date(2026, 12, 11))
+    lines = md.splitlines()
+    assert lines[0] == "### Summary"
+    assert lines[2] == ("As of 2026-12-11, **2 of 3 runs have succeeded.** "
+                        "Not yet: `count` (cancelled, 2 launches).")
+    assert lines[6:] == [
+        "| `convert_ds1` | example-org/widgetseq 0123456 | DS1 | **Succeeded** | 1 | "
+        "[2026-12-01](https://seqera/c1) | 12 rows, 6 samples |",
+        "| `align` | example-org/widgetseq 1.0.0 | DS1 | **Succeeded** 2026-12-02; a later launch failed | 2 | "
+        "[2026-12-05](https://seqera/a2) | 4 rows, 1 sample |",
+        "| `count` | example-org/widgetseq 1.0.0 | DS2 | **Cancelled** | 2 | [2026-12-04](https://seqera/n2) | none |",
+    ]
+
+
+def test_summary_of_a_run_never_launched(project):
+    runs = pd.DataFrame([launch_row("c1", "convert_ds1", "RUNNING", "2026-12-01")])
+    md = synapse.summary(project, runs, pd.DataFrame(columns=["run_name", "n_rows", "n_samples"]),
+                         dt.date(2026, 12, 11))
+    assert "**0 of 3 runs have succeeded.** Not yet: `convert_ds1` (running, 1 launch), " \
+           "`align` (not launched), `count` (not launched)." in md
+    assert "| `convert_ds1` | example-org/widgetseq 0123456 | DS1 | Running | 1 |" in md
+    assert "| `align` | example-org/widgetseq 1.0.0 | DS1 | Not launched | 0 |  | none |" in md
+
+
+def test_results_page_opens_with_the_summary(project):
+    md, _ = results_page(project, "syn1", "syn2", "### Summary\n\nAs of today.")
+    assert md.startswith("### Summary\n\nAs of today.\n\nA made-up project for the harness's tests.\n\n"
+                         "The summary is as of the day this page was written. Every table below")

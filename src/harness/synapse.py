@@ -214,19 +214,82 @@ def run_filter(patterns: list[str]) -> str:
     return terms[0] if len(terms) == 1 else "(" + " OR ".join(terms) + ")"
 
 
-def results_page(project: Project, runs_id: str, metrics_id: str) -> tuple[str, list[str]]:
-    """The Results page's markdown, and the queries it embeds: the project's introduction, the
-    tables, the Runs table, a section per `wiki.sections` entry, and each run's metrics across its
-    samples."""
+def _day(value: object) -> str:
+    when = _instant(value)
+    return "" if pd.isna(when) else f"{when:%Y-%m-%d}"
+
+
+def _pipeline_label(run) -> str:
+    revision = run.revision[:7] if re.fullmatch(r"[0-9a-f]{40}", run.revision) else run.revision
+    return f"{run.pipeline_name} {revision}"
+
+
+def summary(project: Project, runs: pd.DataFrame, counts: pd.DataFrame, today: dt.date) -> str:
+    """Which of the project's runs have worked, as of `today`: a sentence, then a row per run in
+    runs.yml order. A run has worked when any launch of it succeeded, since its metrics are that
+    launch's. `runs` is the runs table; `counts` has run_name, n_rows and n_samples per run."""
+    names = list(project.runs)
+    worked, not_yet, rows = 0, [], []
+    for name in names:
+        run = project.runs[name]
+        launches = runs[runs["run_name"] == name].copy()
+        launches["when"] = [_instant(v) for v in launches["launched"]]
+        launches = launches.sort_values("when")
+        succeeded = launches[launches["status"] == "SUCCEEDED"]
+        if launches.empty:
+            result, latest = "Not launched", ""
+            not_yet.append(f"`{name}` (not launched)")
+        else:
+            last = launches.iloc[-1]
+            latest = f"[{_day(last['launched'])}]({last['seqera_url']})"
+            status = str(last["status"])
+            if status == "SUCCEEDED":
+                result = "**Succeeded**"
+            elif not succeeded.empty:
+                later = {"FAILED": "failed", "CANCELLED": "was cancelled"}.get(status, f"is {status.lower()}")
+                result = f"**Succeeded** {_day(succeeded.iloc[-1]['launched'])}; a later launch {later}"
+            elif status in ENDED:
+                result = f"**{status.capitalize()}**"
+            else:
+                result = status.capitalize()
+            if succeeded.empty:
+                tries = f"{len(launches)} launch{'es' if len(launches) != 1 else ''}"
+                not_yet.append(f"`{name}` ({status.lower()}, {tries})")
+            else:
+                worked += 1
+        count = counts[counts["run_name"] == name]
+        if count.empty:
+            loaded = "none"
+        else:
+            n_rows, n_samples = int(count["n_rows"].iloc[0]), int(count["n_samples"].iloc[0])
+            loaded = f"{n_rows} row{'s' * (n_rows != 1)}, {n_samples} sample{'s' * (n_samples != 1)}"
+        rows.append(f"| `{name}` | {_pipeline_label(run)} | {run.dataset} | {result} | "
+                    f"{len(launches)} | {latest} | {loaded} |")
+    headline = f"As of {today:%Y-%m-%d}, **{worked} of {len(names)} runs have succeeded.**"
+    if not_yet:
+        headline += f" Not yet: {', '.join(not_yet)}."
+    return "\n".join([
+        "### Summary", "", headline, "",
+        "| Run | Pipeline | Dataset | Result | Launches | Latest launch | Metrics loaded |",
+        "|---|---|---|---|---|---|---|",
+        *rows,
+    ])
+
+
+def results_page(project: Project, runs_id: str, metrics_id: str, opening: str = "") -> tuple[str, list[str]]:
+    """The Results page's markdown, and the queries it embeds: the opening (the summary), the
+    project's introduction, the tables, the Runs table, a section per `wiki.sections` entry, and each
+    run's metrics across its samples."""
     queries = []
 
     def table(sql: str) -> str:
         queries.append(sql)
         return wiki_table(sql)
 
-    md = f"""{project.wiki.introduction.strip()}
+    md = f"{opening.strip()}\n\n" if opening else ""
+    md += f"""{project.wiki.introduction.strip()}
 
-Every table below is a live query of two tables in this project: [runs](#!Synapse:{runs_id}), one row per Seqera run, and [metrics](#!Synapse:{metrics_id}), one row per run, sample and QC metric. Both are written by [sage-seqera-harness]({HARNESS_REPOSITORY}) as runs launch and finish.
+{"The summary is as of the day this page was written. " if opening else ""}Every table below is a live query of two tables in this project: [runs](#!Synapse:{runs_id}), one row per Seqera run, and [metrics](#!Synapse:{metrics_id}), one row per run, sample and QC metric. Both are written by [sage-seqera-harness]({HARNESS_REPOSITORY}) as runs launch and finish.
 
 ### Runs
 
@@ -427,7 +490,13 @@ class Synapse:
 
     def wiki(self) -> str:
         runs_id, metrics_id = self.table("runs"), self.table("metrics")
-        md, queries = results_page(self.project, runs_id, metrics_id)
+        opening = summary(
+            self.project,
+            self.query(f"SELECT run_name, status, launched, seqera_url FROM {runs_id}"),
+            self.query(f"SELECT run_name, COUNT(*) AS n_rows, COUNT(DISTINCT sample) AS n_samples "
+                       f"FROM {metrics_id} GROUP BY run_name"),
+            dt.datetime.now(dt.timezone.utc).date())
+        md, queries = results_page(self.project, runs_id, metrics_id, opening)
         for sql in queries:
             self.syn.tableQuery(sql)
         owner = self.syn.get(self.project.synapse_project)
