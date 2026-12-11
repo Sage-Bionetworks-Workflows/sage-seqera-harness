@@ -6,8 +6,10 @@ received and finished it, and where its outputs are. `launched` adds the row; `e
 status and completion time from Seqera and, for a run that succeeded, loads its metrics.
 
 `metrics` is long: one row per sample, metric and run, read by the readers its revision's catalog
-entry names. Metrics with no value are left out. A run's metrics are replaced whenever they are
-loaded, so `ended` can be run again; when they cannot be read, what is recorded is kept.
+entry names. Metrics with no value are left out. It holds each run's latest succeeded launch:
+loading a launch's metrics replaces those of every launch of its run, so `ended` can be run again,
+and a launch that a later succeeded launch of its run supersedes is not loaded. When a launch's
+metrics cannot be read, what is recorded is kept.
 
 Both tables are created on first use. Synapse credentials come from ~/.synapseConfig or
 SYNAPSE_AUTH_TOKEN.
@@ -16,6 +18,7 @@ SYNAPSE_AUTH_TOKEN.
 import csv
 import datetime as dt
 import math
+import numbers
 import re
 import string
 import time
@@ -134,6 +137,24 @@ def records(run: pd.Series, rows: list[Row]) -> list[dict]:
             "lab_value": None,
         })
     return out
+
+
+def _instant(value: object) -> pd.Timestamp:
+    """A `launched` value as a timestamp: Synapse returns DATE columns as epoch milliseconds."""
+    if isinstance(value, numbers.Real) and not isinstance(value, bool):  # numpy's scalars included
+        return pd.Timestamp(value, unit="ms") if not math.isnan(value) else pd.NaT
+    return pd.Timestamp(value) if value is not None else pd.NaT
+
+
+def superseded_by(run: pd.Series, runs: pd.DataFrame) -> str | None:
+    """The latest succeeded launch of the run's name launched after it, if any, from rows of the
+    runs table."""
+    launched = _instant(run["launched"])
+    later = [(_instant(when), run_id) for run_id, name, status, when in
+             zip(runs["seqera_run"], runs["run_name"], runs["status"], runs["launched"])
+             if name == run["run_name"] and status == "SUCCEEDED" and run_id != run["seqera_run"]
+             and _instant(when) > launched]
+    return max(later)[1] if later else None
 
 
 def _plain(value: object) -> object:
@@ -318,6 +339,12 @@ class Synapse:
         print(f"run {run_id}: {status}")
         if status != "SUCCEEDED":
             return 0
+        runs_id = self.table("runs")
+        later = superseded_by(run, self.query(
+            f"SELECT seqera_run, run_name, status, launched FROM {runs_id} WHERE run_name = '{run['run_name']}'"))
+        if later:
+            print(f"run {run_id}: not loading its metrics; {run['run_name']}'s later launch {later} succeeded")
+            return 0
         try:
             rows = records(run, self.read_metrics(run))
         except metrics.NotLoaded as e:
@@ -326,11 +353,16 @@ class Synapse:
         if not rows:
             print(f"run {run_id}: no metrics found under {run['outdir']}; its recorded metrics are kept")
             return 0
-        old = self.syn.tableQuery(f"SELECT * FROM {metrics_id} WHERE seqera_run = '{run_id}'")
+        old = self.syn.tableQuery(f"SELECT * FROM {metrics_id} WHERE run_name = '{run['run_name']}'")
+        replaced = old.asDataFrame()
         if len(old.asRowSet().rows):
             self.syn.delete(old.asRowSet())
         self.syn.store(Table(metrics_id, pd.DataFrame(rows)))
         print(f"run {run_id}: {len(rows)} metrics loaded")
+        earlier = sorted(set(replaced.get("seqera_run", pd.Series(dtype=str))) - {run_id})
+        if earlier:
+            print(f"run {run_id}: replaced the metrics of {run['run_name']}'s earlier launch "
+                  f"{', '.join(earlier)}")
         return len(rows)
 
     def ended(self, run_id: str) -> int:
@@ -363,18 +395,19 @@ class Synapse:
 
     def refresh(self, dry_run: bool = False) -> int:
         """Brings every recorded run up to date, ended or not, so a change to a reader or a catalog
-        entry reaches runs already recorded. With dry_run, prints how each succeeded run's metrics
-        would differ from what is recorded, and writes nothing."""
+        entry reaches runs already recorded. With dry_run, prints how the metrics of each run's
+        latest succeeded launch would differ from what is recorded for the run, and writes nothing."""
         runs_id = self.table("runs")
         if not dry_run:
             still_open = self._bring_up_to_date(self.query(f"SELECT seqera_run, status FROM {runs_id}"))
             print(f"refresh: {still_open} runs not ended")
             return 0
         metrics_id = self.table("metrics")
-        recorded = self.query(f"SELECT {', '.join(ROW_KEY + ROW_FIELDS)} FROM {metrics_id}")
+        recorded = self.query(f"SELECT run_name, {', '.join(ROW_KEY + ROW_FIELDS)} FROM {metrics_id}")
         changed = 0
-        for _, run in self.query(f"SELECT * FROM {runs_id}").iterrows():
-            if self.seqera.workflow(run["seqera_run"])["status"] != "SUCCEEDED":
+        runs = self.query(f"SELECT * FROM {runs_id}")
+        for _, run in runs.iterrows():
+            if self.seqera.workflow(run["seqera_run"])["status"] != "SUCCEEDED" or superseded_by(run, runs):
                 continue
             try:
                 new = records(run, self.read_metrics(run))
@@ -383,7 +416,7 @@ class Synapse:
                 continue
             if not new:
                 continue
-            old = recorded[recorded["seqera_run"] == run["seqera_run"]].to_dict("records")
+            old = recorded[recorded["run_name"] == run["run_name"]].to_dict("records")
             for line in differences(old, new):
                 print(line)
                 changed += 1

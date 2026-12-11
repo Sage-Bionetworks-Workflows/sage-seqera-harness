@@ -100,3 +100,54 @@ def test_metrics_replace_what_is_recorded(project, catalog, capsys):
     stored = syn.stored[-1].asDataFrame()
     assert set(stored["source"]) == {"FastQC", "samtools", "Widget summary"}
     assert "run run1: 4 metrics loaded" in capsys.readouterr().out
+
+
+ALIGN_FILES = {"results/align_v1/multiqc/a/multiqc_data/multiqc_data.json": M / "multiqc_new.json",
+               "results/align_v1/counts/A/summary.csv": M / "summary.csv"}
+
+
+def two_launches(earlier_status="SUCCEEDED", later_status="SUCCEEDED") -> pd.DataFrame:
+    """Two launches of `align`, launched times as Synapse returns them: epoch milliseconds."""
+    return pd.concat([
+        run_row(seqera_run="run0", status=earlier_status, launched=pd.Timestamp("2026-11-01").value // 10**6),
+        run_row(seqera_run="run1", status=later_status, launched=pd.Timestamp("2026-12-01").value // 10**6),
+    ], ignore_index=True)
+
+
+def test_superseded_by():
+    runs = two_launches()
+    assert synapse.superseded_by(runs.iloc[0], runs) == "run1"
+    assert synapse.superseded_by(runs.iloc[1], runs) is None
+    assert synapse.superseded_by(run_row(seqera_run="run0", launched=pd.Timestamp("2026-11-01")).iloc[0], runs) == "run1"
+    failed_later = two_launches(later_status="FAILED")
+    assert synapse.superseded_by(failed_later.iloc[0], failed_later) is None
+    other = two_launches()
+    other.loc[1, "run_name"] = "convert_ds1"
+    assert synapse.superseded_by(other.iloc[0], other) is None
+
+
+def test_a_superseded_launch_loads_no_metrics(project, catalog, capsys):
+    syn = FakeSyn(two_launches(), metrics=pd.DataFrame([{"seqera_run": "run1", "run_name": "align"}]))
+    recorder = Synapse(project, catalog, FakeSeqera(files=ALIGN_FILES, workflow={"submit": "2026-11-01T00:00:00Z"}),
+                       syn=syn)
+    assert recorder.record_end({"id": "run0", "status": "SUCCEEDED", "submit": "2026-11-01T00:00:00Z"}) == 0
+    assert len(syn.stored) == 1 and syn.deleted == []  # the runs row only
+    assert "align's later launch run1 succeeded" in capsys.readouterr().out
+
+
+def test_loading_replaces_an_earlier_launchs_metrics(project, catalog, capsys):
+    syn = FakeSyn(two_launches(), metrics=pd.DataFrame([{"seqera_run": "run0", "run_name": "align"}]))
+    recorder = Synapse(project, catalog, FakeSeqera(files=ALIGN_FILES), syn=syn)
+    assert recorder.record_end({"id": "run1", "status": "SUCCEEDED", "submit": "2026-12-01T00:00:00Z"}) == 4
+    assert len(syn.deleted) == 1
+    assert "replaced the metrics of align's earlier launch run0" in capsys.readouterr().out
+
+
+def test_refresh_dry_run_compares_the_latest_launch_with_its_runs_rows(project, catalog, capsys):
+    old = {"seqera_run": "run0", "run_name": "align", "sample": "A", "source": "FastQC", "metric": "old_metric",
+           "value": 1.0, "text_value": None, "threshold": None, "passes": None}
+    syn = FakeSyn(two_launches(), metrics=pd.DataFrame([old]))
+    Synapse(project, catalog, FakeSeqera(files=ALIGN_FILES), syn=syn).refresh(dry_run=True)
+    lines = capsys.readouterr().out.splitlines()
+    assert [line for line in lines if line.startswith("-")] == ["- run0 | A | FastQC | old_metric: value=1.0"]
+    assert {line.split(" | ")[0] for line in lines if line.startswith("+")} == {"+ run1"}

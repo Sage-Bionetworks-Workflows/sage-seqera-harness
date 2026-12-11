@@ -1,6 +1,6 @@
 [project]
 name = "sage-seqera-harness"
-version = "0.1.0"
+version = "0.1.1"
 description = "Launches pipelines on Sage's Seqera Platform and records the runs and their metrics in Synapse."
 readme = "README.md"
 authors = [
